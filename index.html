@@ -1557,7 +1557,7 @@ function syncEndpoint(action) {
   return url + (url.indexOf("?") >= 0 ? "&" : "?") + action + "&token=" + encodeURIComponent(syncToken());
 }
 
-/* Чтение: обычный запрос, а если сеть не отдаёт ответ — через <script> (обходит CORS) */
+/* Чтение: обычный запрос, а если сеть не отдаёт ответ — через тег script (обходит CORS) */
 function syncRead() {
   return fetch(syncEndpoint("action=read"), { method: "GET" })
     .then(response => response.json())
