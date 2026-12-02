@@ -157,6 +157,77 @@ summary::-webkit-details-marker{display:none}
 .sync-dot.bad{background:var(--red)}
 @keyframes pulsing{50%{opacity:.35}}
 
+/* ===== Полировка внешнего вида ===== */
+:root{
+  --radius-lg:22px; --radius-md:16px;
+  --shadow-soft:0 1px 2px rgba(0,0,0,.45), 0 12px 34px rgba(0,0,0,.45);
+  --glow-red:0 10px 30px rgba(255,69,58,.32);
+}
+body{
+  background:
+    radial-gradient(120% 40% at 50% -8%, rgba(255,69,58,.20), transparent 62%),
+    radial-gradient(90% 34% at 92% 8%, rgba(10,132,255,.12), transparent 60%),
+    var(--bg);
+  background-attachment:fixed;
+}
+.header{letter-spacing:-.01em}
+.header h1{font-weight:750}
+.card{border-radius:var(--radius-lg);box-shadow:var(--shadow-soft)}
+.hero{
+  background:linear-gradient(155deg,#2a2a2d 0%,#1a1a1c 55%,#171719 100%);
+  border:1px solid rgba(255,255,255,.07);
+  border-radius:var(--radius-lg);
+}
+.hero .income{font-weight:800;letter-spacing:-.045em;text-shadow:0 0 26px rgba(48,209,88,.28)}
+.mini div{background:rgba(255,255,255,.055);border:1px solid rgba(255,255,255,.06);border-radius:15px}
+.mini b{letter-spacing:-.01em}
+.cell{
+  border-radius:14px;border:1px solid rgba(255,255,255,.05);
+  background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,.015));
+}
+.cell.worked{
+  background:linear-gradient(180deg,rgba(10,132,255,.26),rgba(10,132,255,.07) 70%,rgba(30,30,30,.9));
+  border-color:rgba(10,132,255,.45);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.08);
+}
+.cell.today{box-shadow:0 0 0 2px rgba(255,69,58,.55), inset 0 1px 0 rgba(255,255,255,.08)}
+.cell.today .num{background:var(--red);color:#fff;box-shadow:0 2px 8px rgba(255,69,58,.45)}
+.weekdays div{letter-spacing:.10em}
+details summary{font-weight:650}
+.tariff-row:first-of-type{border-top:0}
+.btn-primary{box-shadow:var(--glow-red)}
+.btn-secondary{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.09)}
+.sheet{box-shadow:0 -20px 60px rgba(0,0,0,.55)}
+.buttons button{background:rgba(255,255,255,.055);border:1px solid rgba(255,255,255,.075)}
+.buttons .save{background:linear-gradient(180deg,#ff6a5f,#ff453a);border-color:transparent;box-shadow:var(--glow-red)}
+.buttons.column{flex-direction:column}
+.buttons.column button{width:100%}
+.sheet-note{color:var(--muted);font-size:13px;line-height:1.5;margin:0 0 14px}
+
+/* аватары */
+.avatar{position:relative;width:46px;height:46px;border-radius:50%;overflow:hidden;flex:0 0 auto;
+  display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:750;color:#fff;
+  background:linear-gradient(160deg,#3a3a3d,#242426);border:1px solid rgba(255,255,255,.10);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.10)}
+.avatar img{width:100%;height:100%;object-fit:cover;display:block}
+.avatar.c0{background:linear-gradient(160deg,#ff6a5f,#c9302b)}
+.avatar.c1{background:linear-gradient(160deg,#40a9ff,#0a6bd6)}
+.avatar.c2{background:linear-gradient(160deg,#ffb84d,#d97706)}
+.avatar.c3{background:linear-gradient(160deg,#4ade80,#15803d)}
+.avatar-xl{width:72px;height:72px;font-size:28px;box-shadow:0 12px 30px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.12)}
+.profile-card{padding:16px 8px 14px;gap:10px;border-radius:20px;transition:transform .12s ease, border-color .15s}
+.profile-card .avatar{width:54px;height:54px;font-size:21px}
+.profile-card.sel{border-color:var(--red);box-shadow:0 0 0 1px rgba(255,69,58,.4), 0 10px 26px rgba(255,69,58,.18)}
+.profile-chip .avatar{width:30px;height:30px;font-size:13px}
+.auth-logo{box-shadow:0 14px 40px rgba(255,69,58,.42)}
+.auth-link{display:block;margin:14px auto 0;font-size:13px;color:var(--muted);text-decoration:underline;
+  text-underline-offset:3px;background:none;border:0;padding:6px 10px;min-height:0}
+
+/* шапка профиля в шторке */
+.profile-head{display:flex;align-items:center;gap:14px;padding:6px 0 16px;border-bottom:1px solid var(--border)}
+.profile-head-text .t{font-size:17px;font-weight:750}
+.profile-head-text .s{font-size:12px;color:var(--muted);margin-top:3px}
+
 /* ===== Мобильная адаптация ===== */
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 body{min-height:100vh;min-height:100dvh}
@@ -218,6 +289,7 @@ input,select,textarea{min-height:48px}
         <button id="authBackButton">Назад</button>
         <button class="save" id="authSubmitButton">Войти</button>
       </div>
+      <button class="auth-link" id="forgotPasswordButton">Забыли пароль?</button>
     </div>
   </div>
 </div>
@@ -305,11 +377,36 @@ input,select,textarea{min-height:48px}
 <div class="overlay" id="profileOverlay">
   <div class="sheet">
     <h2>Профиль</h2>
-    <div class="report-row" id="profileInfo" style="border-bottom:1px solid var(--border)"></div>
-    <div class="buttons" style="flex-direction:column;margin-top:14px">
+    <div class="profile-head">
+      <span class="avatar avatar-xl" id="profileAvatarBig">?</span>
+      <div class="profile-head-text">
+        <div class="t" id="profileNameBig">—</div>
+        <div class="s" id="profileInfo">—</div>
+      </div>
+    </div>
+    <div class="buttons column">
+      <button id="changePhotoButton">Изменить фото</button>
+      <button id="removePhotoButton">Убрать фото</button>
       <button id="changePasswordButton">Сменить пароль</button>
       <button class="danger" id="logoutButton">Выйти из профиля</button>
       <button id="profileCloseButton">Закрыть</button>
+    </div>
+    <input type="file" id="avatarInput" accept="image/*" class="hide">
+  </div>
+</div>
+
+<!-- Окно сброса пароля (сервисный код) -->
+<div class="overlay" id="resetOverlay">
+  <div class="sheet">
+    <h2>Сброс пароля</h2>
+    <p class="sheet-note">Нужен сервисный код — его знает тот, кто настраивал приложение.
+      Смены и фото профиля при сбросе <b>не пропадают</b>.</p>
+    <div class="row"><label>Профиль<select id="resetProfile"></select></label></div>
+    <div class="row"><label>Сервисный код<input type="password" id="resetServiceCode" autocomplete="off"></label></div>
+    <div class="row"><label>Новый пароль (от 4 символов)<input type="password" id="resetNewPassword" autocomplete="new-password"></label></div>
+    <div class="buttons">
+      <button id="resetCancelButton">Отмена</button>
+      <button class="save" id="resetSaveButton">Сбросить</button>
     </div>
   </div>
 </div>
@@ -1151,12 +1248,67 @@ if (navigator.storage && navigator.storage.persist) navigator.storage.persist().
 /* ===================== Вход в аккаунт ===================== */
 function profileById(id) { return PROFILES.find(profile => profile.id === id) || null; }
 
+/* Фото профиля хранится в телефоне отдельно от смен */
+function avatarKey(profileId) { return "wt.v2.avatar." + profileId; }
+function getAvatar(profileId) {
+  try { return localStorage.getItem(avatarKey(profileId)) || ""; } catch (error) { return ""; }
+}
+function setAvatar(profileId, dataUrl) {
+  try { localStorage.setItem(avatarKey(profileId), dataUrl); } catch (error) { alert("Не удалось сохранить фото."); }
+}
+function clearAvatar(profileId) {
+  try { localStorage.removeItem(avatarKey(profileId)); } catch (error) {}
+}
+/* Кружок: либо фото, либо первая буква имени */
+function avatarHTML(profile, extraClass, index) {
+  const colorClass = "c" + ((index === undefined ? PROFILES.indexOf(profile) : index) % 4 + 4) % 4;
+  const classes = "avatar " + colorClass + (extraClass ? " " + extraClass : "");
+  const picture = getAvatar(profile.id);
+  if (picture) return '<span class="' + classes + '"><img src="' + picture + '" alt=""></span>';
+  return '<span class="' + classes + '">' + escapeHtml(profile.name.charAt(0)) + "</span>";
+}
+/* Уменьшаем фото до 256px и жмём в jpeg — чтобы не съесть память телефона */
+function makeAvatar(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const image = new Image();
+      image.onload = () => {
+        try {
+          const size = 256;
+          const scale = Math.min(1, size / Math.max(image.width, image.height));
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(image.width * scale));
+          canvas.height = Math.max(1, Math.round(image.height * scale));
+          canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL("image/jpeg", 0.85));
+        } catch (error) { reject(error); }
+      };
+      image.onerror = () => reject(new Error("не картинка"));
+      image.src = reader.result;
+    };
+    reader.onerror = () => reject(new Error("не прочитать файл"));
+    reader.readAsDataURL(file);
+  });
+}
+
+/* Красит существующий кружок: фото, если есть, иначе первая буква */
+function paintAvatar(element, profile, index) {
+  if (!element || !profile) return;
+  element.classList.remove("c0", "c1", "c2", "c3");
+  element.classList.add("c" + (((index === undefined ? PROFILES.indexOf(profile) : index) % 4) + 4) % 4);
+  const picture = getAvatar(profile.id);
+  element.innerHTML = picture
+    ? '<img src="' + picture + '" alt="">'
+    : escapeHtml(profile.name.charAt(0));
+}
+
 function renderProfileList() {
   const box = document.getElementById("profileList");
-  box.innerHTML = PROFILES.map(profile =>
+  box.innerHTML = PROFILES.map((profile, index) =>
     '<button class="profile-card' + (profile.id === pendingProfile ? " sel" : "") +
     '" data-profile="' + profile.id + '">' +
-    '<span class="avatar">' + escapeHtml(profile.name.charAt(0)) + "</span>" +
+    avatarHTML(profile, "", index) +
     "<span>" + escapeHtml(profile.name) + "</span></button>").join("");
   Array.prototype.forEach.call(box.querySelectorAll("[data-profile]"), button =>
     button.addEventListener("click", () => selectProfile(button.getAttribute("data-profile"))));
@@ -1185,8 +1337,9 @@ function selectProfile(id) {
 
 function updateProfileChip() {
   const profile = profileById(currentProfile);
-  document.getElementById("profileAvatar").textContent = profile ? profile.name.charAt(0) : "?";
-  document.getElementById("profileName").textContent = profile ? profile.name : "—";
+  paintAvatar(document.getElementById("profileAvatar"), profile);
+  const name = document.getElementById("profileName");
+  if (name) name.textContent = profile ? profile.name : "—";
 }
 
 /* Вход запоминается, если стоит галочка: иначе — только до закрытия приложения */
@@ -1231,6 +1384,37 @@ function tryLogin() {
   }
 }
 
+/* Сервисный код: по нему можно выдать новый пароль, не трогая смены. */
+const SERVICE_CODE = "owner-2026";
+
+function openResetDialog() {
+  const select = document.getElementById("resetProfile");
+  select.innerHTML = PROFILES.map(profile =>
+    '<option value="' + profile.id + '">' + escapeHtml(profile.name) + "</option>").join("");
+  document.getElementById("resetServiceCode").value = "";
+  document.getElementById("resetNewPassword").value = "";
+  document.getElementById("resetOverlay").classList.add("open");
+}
+
+document.getElementById("forgotPasswordButton").addEventListener("click", openResetDialog);
+document.getElementById("resetCancelButton").addEventListener("click", () =>
+  document.getElementById("resetOverlay").classList.remove("open"));
+document.getElementById("resetOverlay").addEventListener("click", event => {
+  if (event.target.id === "resetOverlay") event.currentTarget.classList.remove("open");
+});
+document.getElementById("resetSaveButton").addEventListener("click", () => {
+  const profileId = document.getElementById("resetProfile").value;
+  const code = document.getElementById("resetServiceCode").value.trim();
+  const password = document.getElementById("resetNewPassword").value;
+  const profile = profileById(profileId);
+  if (code !== SERVICE_CODE) { alert("Сервисный код неверный."); return; }
+  if (password.length < 4) { alert("Новый пароль — не короче 4 символов."); return; }
+  setPassword(profileId, password);
+  document.getElementById("resetOverlay").classList.remove("open");
+  alert("Пароль профиля «" + (profile ? profile.name : profileId) + "» изменён.\n" +
+    "Смены и фото остались на месте — их это не касается.");
+});
+
 function logout() {
   currentProfile = null;
   storedShifts = {};
@@ -1244,13 +1428,40 @@ document.getElementById("authSubmitButton").addEventListener("click", tryLogin);
 document.getElementById("authBackButton").addEventListener("click", showAuthScreen);
 document.getElementById("authPassword").addEventListener("keydown", event => { if (event.key === "Enter") tryLogin(); });
 
-document.getElementById("profileChip").addEventListener("click", () => {
+function renderProfileSheet() {
   const profile = profileById(currentProfile);
+  if (!profile) return;
+  paintAvatar(document.getElementById("profileAvatarBig"), profile);
+  document.getElementById("profileNameBig").textContent = profile.name;
   const count = Object.keys(storedShifts).length;
-  document.getElementById("profileInfo").innerHTML =
-    "<div>" + escapeHtml(profile ? profile.name : "") + "<small>" +
-    (count ? "смен в базе: " + count : "смен пока нет") + "</small></div>";
+  document.getElementById("profileInfo").textContent = count ? "смен в базе: " + count : "смен пока нет";
+  document.getElementById("removePhotoButton").style.display = getAvatar(profile.id) ? "" : "none";
+}
+
+document.getElementById("profileChip").addEventListener("click", () => {
+  renderProfileSheet();
   document.getElementById("profileOverlay").classList.add("open");
+});
+
+document.getElementById("changePhotoButton").addEventListener("click", () =>
+  document.getElementById("avatarInput").click());
+document.getElementById("avatarInput").addEventListener("change", event => {
+  const file = event.target.files && event.target.files[0];
+  if (!file || !currentProfile) return;
+  makeAvatar(file)
+    .then(dataUrl => {
+      setAvatar(currentProfile, dataUrl);
+      updateProfileChip();
+      renderProfileSheet();
+    })
+    .catch(() => alert("Не получилось обработать фото. Попробуйте другую картинку."));
+  event.target.value = "";
+});
+document.getElementById("removePhotoButton").addEventListener("click", () => {
+  if (!currentProfile) return;
+  clearAvatar(currentProfile);
+  updateProfileChip();
+  renderProfileSheet();
 });
 document.getElementById("profileCloseButton").addEventListener("click", () =>
   document.getElementById("profileOverlay").classList.remove("open"));
