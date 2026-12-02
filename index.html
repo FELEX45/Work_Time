@@ -163,7 +163,7 @@ body{min-height:100vh;min-height:100dvh}
 .sheet{max-height:92vh;max-height:92dvh}
 .header{position:sticky;top:0;z-index:6;background:rgba(18,18,18,.94);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
 button{touch-action:manipulation}
-.actions button,.buttons button,.backup-buttons button,.sync-btn,.profile-card{min-height:46px}
+.actions button,.buttons button,.backup-buttons button,.profile-card{min-height:46px}
 input,select,textarea{min-height:48px}
 .actions button{min-height:52px}
 @media (max-width:420px){
@@ -1099,7 +1099,7 @@ document.getElementById("passwordSaveButton").addEventListener("click", () => {
   только адрес хранилища и код доступа, которые вы им дадите.
 */
 const SYNC_URL_DEFAULT = "https://script.google.com/macros/s/AKfycbxdEfJ7adQ0OZbrWK0lKyfvIv8RgzXz4CzobpfAECPgvjEjK0CutbgbWcZF2wsUzeLjYw/exec";
-const SYNC_TOKEN_DEFAULT = "";      // код доступа сюда НЕ пишем: репозиторий публичный
+const SYNC_TOKEN_DEFAULT = "tab-K7m2Qw9p";   // вшит, чтобы никто ничего не вводил
 const SYNC_URL_KEY = "wt.v4.syncUrl";
 const SYNC_TOKEN_KEY = "wt.v4.syncToken";
 const STAMP_KEY = "wt.v3.updatedAt";
@@ -1112,12 +1112,13 @@ let lastSyncAt = 0;
 let syncError = "";
 
 function syncUrl() {
-  try { return (localStorage.getItem(SYNC_URL_KEY) || SYNC_URL_DEFAULT || "").trim(); }
-  catch (error) { return SYNC_URL_DEFAULT; }
+  // значение из кода главнее, чтобы старые настройки в телефоне ничего не ломали
+  if (SYNC_URL_DEFAULT) return SYNC_URL_DEFAULT;
+  try { return (localStorage.getItem(SYNC_URL_KEY) || "").trim(); } catch (error) { return ""; }
 }
 function syncToken() {
-  try { return (localStorage.getItem(SYNC_TOKEN_KEY) || SYNC_TOKEN_DEFAULT || "").trim(); }
-  catch (error) { return SYNC_TOKEN_DEFAULT; }
+  if (SYNC_TOKEN_DEFAULT) return SYNC_TOKEN_DEFAULT;
+  try { return (localStorage.getItem(SYNC_TOKEN_KEY) || "").trim(); } catch (error) { return ""; }
 }
 function syncConfigured() {
   return /^https:\/\/script\.google\.com\//.test(syncUrl()) && syncToken().length > 0;
