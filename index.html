@@ -260,15 +260,6 @@ input,select,textarea{min-height:48px}
   <span id="syncText">Синхронизация</span>
 </div>
 
-<div class="card backup">
-  <div class="backup-head"><b>Копия файлом</b><span id="backupStatus"></span></div>
-  <div class="backup-buttons">
-    <button id="backupSaveButton">Файл</button>
-    <button id="backupCopyButton">Текстом</button>
-    <button id="backupRestoreButton">Загрузить</button>
-  </div>
-</div>
-
 <div class="actions">
   <button class="btn-secondary" id="reportButton">ОТЧЕТ</button>
   <button class="btn-primary" id="exportButton">ЭКСПОРТ</button>
@@ -297,21 +288,6 @@ input,select,textarea{min-height:48px}
       <button class="danger" id="deleteButton">Удалить</button>
       <button id="cancelButton">Отмена</button>
       <button class="save" id="saveButton">Сохранить</button>
-    </div>
-  </div>
-</div>
-
-<!-- Окно восстановления из копии -->
-<div class="overlay" id="restoreOverlay">
-  <div class="sheet">
-    <h2>Восстановить из копии</h2>
-    <div class="row"><label>Файл копии (.json)
-      <input type="file" id="restoreFileInput" accept=".json,application/json,text/plain"></label></div>
-    <div class="row"><label>Или вставьте текст копии
-      <textarea id="restoreTextInput" rows="4" placeholder="Вставьте сюда текст, скопированный кнопкой «Текстом»"></textarea></label></div>
-    <div class="buttons">
-      <button id="restoreCancelButton">Отмена</button>
-      <button class="save" id="restoreApplyButton">Восстановить</button>
     </div>
   </div>
 </div>
@@ -642,7 +618,6 @@ function render() {
     grid.appendChild(cell);
   }
   renderStatistics();
-  renderBackupStatus();
 }
 
 function renderStatistics() {
@@ -795,130 +770,346 @@ function deliverFile(blob, fileName, mimeType, onSuccess) {
   }
 }
 
-/* ===================== Экспорт в CSV ===================== */
-document.getElementById("exportButton").addEventListener("click", () => {
-  const items = collectShifts(visibleYear + "-" + pad(visibleMonth + 1));
-  if (!items.length) { alert("В этом месяце нет смен для экспорта."); return; }
+/* ===================== Экспорт книги Excel ===================== */
+/*
+  Книга как «Часы Ноябрь»: лист на человека, столбцы по ставкам, итоги и заработок.
+  Значения (без формул). Собирается прямо в браузере, без сервера.
+*/
+//===XLSX-START===
+const CRC_TABLE = (function () {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
 
-  const rows = [["Дата", "Рабочие часы", "Основной тариф", "Тариф 2", "Тариф 3", "Итого", "Место проведения", "Своя ставка"]];
-  const totals = [0, 0, 0, 0, 0];
-  items.forEach(item => {
-    const hours = item.calculation.hoursByTariff;
+function crc32(bytes) {
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+
+/* ZIP без сжатия — этого достаточно для xlsx */
+function zipStore(files) {
+  const encoder = new TextEncoder();
+  const parts = [];
+  const central = [];
+  let offset = 0;
+  const now = new Date();
+  const dosTime = ((now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1)) & 0xFFFF;
+  const dosDate = (((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate()) & 0xFFFF;
+
+  files.forEach(file => {
+    const nameBytes = encoder.encode(file.name);
+    const data = file.data;
+    const crc = crc32(data);
+
+    const local = new Uint8Array(30 + nameBytes.length);
+    const lv = new DataView(local.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0x0800, true);
+    lv.setUint16(8, 0, true);
+    lv.setUint16(10, dosTime, true);
+    lv.setUint16(12, dosDate, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, data.length, true);
+    lv.setUint32(22, data.length, true);
+    lv.setUint16(26, nameBytes.length, true);
+    lv.setUint16(28, 0, true);
+    local.set(nameBytes, 30);
+    parts.push(local, data);
+
+    const cen = new Uint8Array(46 + nameBytes.length);
+    const cv = new DataView(cen.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0x0800, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint16(12, dosTime, true);
+    cv.setUint16(14, dosDate, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, data.length, true);
+    cv.setUint32(24, data.length, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint32(42, offset, true);
+    cen.set(nameBytes, 46);
+    central.push(cen);
+
+    offset += local.length + data.length;
+  });
+
+  let centralSize = 0;
+  central.forEach(chunk => { centralSize += chunk.length; });
+
+  const end = new Uint8Array(22);
+  const ev = new DataView(end.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, files.length, true);
+  ev.setUint16(10, files.length, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, offset, true);
+
+  const all = parts.concat(central, [end]);
+  let total = 0;
+  all.forEach(chunk => { total += chunk.length; });
+  const out = new Uint8Array(total);
+  let position = 0;
+  all.forEach(chunk => { out.set(chunk, position); position += chunk.length; });
+  return out;
+}
+
+function xmlEscape(text) {
+  return String(text == null ? "" : text)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+}
+
+/* Номер стиля: 0 обычный, 1 шапка, 2 дата, 3 по центру, 4 часы, 5 деньги,
+   6 подпись итогов, 7 итог-часы, 8 итог-деньги, 9 ячейка итогов без числа */
+const XLSX_STYLES = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+  '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+  '<numFmts count="2">' +
+  '<numFmt numFmtId="164" formatCode="[h].mm;-h.mm;;"/>' +
+  '<numFmt numFmtId="165" formatCode="d-mmm"/>' +
+  '</numFmts>' +
+  '<fonts count="2">' +
+  '<font><sz val="10"/><name val="Arial"/></font>' +
+  '<font><b/><sz val="10"/><name val="Arial"/></font>' +
+  '</fonts>' +
+  '<fills count="2"><fill><patternFill patternType="none"/></fill>' +
+  '<fill><patternFill patternType="gray125"/></fill></fills>' +
+  '<borders count="2"><border/>' +
+  '<border><top style="thin"><color rgb="FF000000"/></top></border></borders>' +
+  '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+  '<cellXfs count="10">' +
+  '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+  '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1">' +
+  '<alignment horizontal="center" vertical="bottom" wrapText="1"/></xf>' +
+  '<xf numFmtId="165" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyAlignment="1">' +
+  '<alignment horizontal="center" vertical="center"/></xf>' +
+  '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1">' +
+  '<alignment horizontal="center" vertical="center"/></xf>' +
+  '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1">' +
+  '<alignment horizontal="center" vertical="center"/></xf>' +
+  '<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1">' +
+  '<alignment horizontal="center" vertical="center"/></xf>' +
+  '<xf numFmtId="0" fontId="1" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1">' +
+  '<alignment horizontal="left" vertical="center"/></xf>' +
+  '<xf numFmtId="164" fontId="1" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1">' +
+  '<alignment horizontal="center" vertical="center"/></xf>' +
+  '<xf numFmtId="4" fontId="1" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1">' +
+  '<alignment horizontal="center" vertical="center"/></xf>' +
+  '<xf numFmtId="0" fontId="1" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1">' +
+  '<alignment horizontal="center" vertical="center"/></xf>' +
+  '</cellXfs>' +
+  '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
+  '<dxfs count="0"/>' +
+  '</styleSheet>';
+
+function columnLetter(index) {
+  let letter = "";
+  let n = index;
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    letter = String.fromCharCode(65 + rem) + letter;
+    n = Math.floor((n - 1) / 26);
+  }
+  return letter;
+}
+
+/* sheet: { name, rows: [ [ {v, s, t} ... ] ... ], cols: [ {width} ] } */
+function sheetXml(sheet) {
+  let xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">';
+  if (sheet.cols && sheet.cols.length) {
+    xml += "<cols>";
+    sheet.cols.forEach((col, index) => {
+      xml += '<col min="' + (index + 1) + '" max="' + (index + 1) + '" width="' + col.width + '" customWidth="1"/>';
+    });
+    xml += "</cols>";
+  }
+  xml += "<sheetData>";
+  sheet.rows.forEach((row, rowIndex) => {
+    const r = rowIndex + 1;
+    xml += '<row r="' + r + '">';
+    row.forEach((cell, colIndex) => {
+      if (cell == null) return;
+      const ref = columnLetter(colIndex + 1) + r;
+      const style = cell.s != null ? ' s="' + cell.s + '"' : "";
+      if (cell.t === "n" && typeof cell.v === "number" && isFinite(cell.v)) {
+        xml += '<c r="' + ref + '"' + style + '><v>' + cell.v + "</v></c>";
+      } else if (cell.v != null && cell.v !== "") {
+        xml += '<c r="' + ref + '"' + style + ' t="inlineStr"><is><t xml:space="preserve">' +
+          xmlEscape(cell.v) + "</t></is></c>";
+      } else if (cell.s != null) {
+        xml += '<c r="' + ref + '"' + style + "/>";
+      }
+    });
+    xml += "</row>";
+  });
+  xml += "</sheetData></worksheet>";
+  return xml;
+}
+
+function buildXlsx(sheets) {
+  const encoder = new TextEncoder();
+  const files = [];
+  const sheetCount = sheets.length;
+
+  let contentTypes = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+    '<Default Extension="xml" ContentType="application/xml"/>' +
+    '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+    '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>';
+  for (let i = 1; i <= sheetCount; i++) {
+    contentTypes += '<Override PartName="/xl/worksheets/sheet' + i + '.xml" ' +
+      'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>';
+  }
+  contentTypes += "</Types>";
+
+  const rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' +
+    "</Relationships>";
+
+  let workbook = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ' +
+    'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>';
+  sheets.forEach((sheet, index) => {
+    workbook += '<sheet name="' + xmlEscape(sheet.name).slice(0, 31) + '" sheetId="' + (index + 1) +
+      '" r:id="rId' + (index + 1) + '"/>';
+  });
+  workbook += "</sheets></workbook>";
+
+  let workbookRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">';
+  for (let i = 1; i <= sheetCount; i++) {
+    workbookRels += '<Relationship Id="rId' + i + '" ' +
+      'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" ' +
+      'Target="worksheets/sheet' + i + '.xml"/>';
+  }
+  workbookRels += '<Relationship Id="rId' + (sheetCount + 1) + '" ' +
+    'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+    "</Relationships>";
+
+  files.push({ name: "[Content_Types].xml", data: encoder.encode(contentTypes) });
+  files.push({ name: "_rels/.rels", data: encoder.encode(rels) });
+  files.push({ name: "xl/workbook.xml", data: encoder.encode(workbook) });
+  files.push({ name: "xl/_rels/workbook.xml.rels", data: encoder.encode(workbookRels) });
+  files.push({ name: "xl/styles.xml", data: encoder.encode(XLSX_STYLES) });
+  sheets.forEach((sheet, index) => {
+    files.push({ name: "xl/worksheets/sheet" + (index + 1) + ".xml", data: encoder.encode(sheetXml(sheet)) });
+  });
+  return zipStore(files);
+}
+
+/* Переводит дату в номер дня Excel (1 = 1900-01-01) */
+function excelDate(year, month, day) {
+  const ms = Date.UTC(year, month - 1, day) - Date.UTC(1899, 11, 30);
+  return Math.round(ms / 86400000);
+}
+//===XLSX-END===
+
+/* Собирает книгу по всем профилям за выбранный месяц */
+function buildMonthWorkbook(year, month) {
+  const days = new Date(year, month, 0).getDate();
+  const prefix = year + "-" + pad(month);
+  const sheets = [];
+
+  PROFILES.forEach(profile => {
+    const data = loadShiftsFor(profile.id);
+    const keys = Object.keys(data).filter(key => key.indexOf(prefix) === 0);
+    if (!keys.length) return;
+
+    const rows = [];
     rows.push([
-      pad(item.date.getDate()) + "." + pad(item.date.getMonth() + 1),
-      item.shift.start + "-" + item.shift.end,
-      formatDecimalHours(hours[0]), formatDecimalHours(hours[1]), formatDecimalHours(hours[2]),
-      formatDecimalHours(item.calculation.totalHours),
-      item.shift.comment || "",
-      formatDecimalHours(item.calculation.customHours)
+      { v: "Дата", s: 1 }, { v: "Рабочие Часы", s: 1 },
+      { v: "08.00-17.00 (15 )", s: 1 }, { v: "17.00-23.00 (18)", s: 1 },
+      { v: "23.00-07.00 (21)", s: 1 }, { v: "Итого", s: 1 },
+      { v: "Место проведения", s: 1 }, { v: "Прочее (Обед)", s: 1 }
     ]);
-    hours.forEach((value, i) => totals[i] += value);
-    totals[3] += item.calculation.totalHours;
-    totals[4] += item.calculation.customHours;
-  });
-  rows.push(["Итого", "", formatDecimalHours(totals[0]), formatDecimalHours(totals[1]), formatDecimalHours(totals[2]), formatDecimalHours(totals[3]), "", formatDecimalHours(totals[4])]);
 
-  // Экранируем ячейки: кавычки удваиваются, значения с ; или кавычками берутся в кавычки
-  const csvText = rows.map(row => row.map(cell => {
-    const text = String(cell);
-    return /[;"\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
-  }).join(";")).join("\r\n");
+    const totals = { h: [0, 0, 0], lunch: 0 };
+    for (let day = 1; day <= days; day++) {
+      const key = prefix + "-" + pad(day);
+      const shift = data[key];
+      const date = new Date(year, month - 1, day);
+      const cellDate = { v: excelDate(year, month, day), t: "n", s: 2 };
+      if (!shift) {
+        rows.push([cellDate, null, null, null, null, null, null, { v: "—", s: 3 }]);
+        continue;
+      }
+      const calc = calculateShift(shift, date);
+      if (!calc) { rows.push([cellDate]); continue; }
 
-  const blob = new Blob(["\uFEFF" + csvText], { type: "text/csv;charset=utf-8" });
-  const fileName = "tabel_" + (currentProfile || "user") + "_" + visibleYear + "-" + pad(visibleMonth + 1) + ".csv";
+      const minutes = calc.hoursByTariff.map(hours => Math.round(hours * 60));
+      totals.h[0] += minutes[0];
+      totals.h[1] += minutes[1];
+      totals.h[2] += minutes[2];
+      const lunchMinutes = shift.breakOn ? Number(shift.breakMinutes) || 0 : 0;
+      totals.lunch += lunchMinutes;
 
-  deliverFile(blob, fileName, "text/csv");
-});
+      const period = (!isWeekend(date) && shift.start && shift.end)
+        ? shift.start.replace(":", ".") + "-" + shift.end.replace(":", ".")
+        : null;
 
-/* ===================== Резервная копия ===================== */
-const BACKUP_REMINDER_DAYS = 14;
-
-function buildBackupText() {
-  return JSON.stringify({ app: "timesheet", version: 2, profile: currentProfile, exportedAt: new Date().toISOString(), shifts: storedShifts }, null, 1);
-}
-
-function markBackupDone() {
-  try { localStorage.setItem(backupKey(), String(Date.now())); } catch (error) {}
-  renderBackupStatus();
-}
-
-/* Показывает дату последней копии; краснеет, если копии давно не было */
-function renderBackupStatus() {
-  const element = document.getElementById("backupStatus");
-  let lastBackup = 0;
-  try { lastBackup = Number(localStorage.getItem(backupKey())) || 0; } catch (error) {}
-  const hasData = Object.keys(storedShifts).length > 0;
-  const daysAgo = lastBackup ? (Date.now() - lastBackup) / 86400000 : Infinity;
-  const needsBackup = hasData && daysAgo > BACKUP_REMINDER_DAYS;
-  element.className = needsBackup ? "warn" : "";
-  if (!lastBackup) element.textContent = hasData ? "Копий ещё не было — сохраните" : "Копий ещё не было";
-  else element.textContent = "Последняя: " + new Date(lastBackup).toLocaleDateString("ru-RU") + (needsBackup ? " — пора обновить" : "");
-}
-
-document.getElementById("backupSaveButton").addEventListener("click", () => {
-  const blob = new Blob([buildBackupText()], { type: "application/json" });
-  const fileName = "tabel-" + (currentProfile || "user") + "-copy-" + new Date().toISOString().slice(0, 10) + ".json";
-  deliverFile(blob, fileName, "application/json", markBackupDone);
-});
-
-/* Копия текстом: удобна на iPhone — текст можно вставить в «Заметки» или отправить себе в мессенджер */
-document.getElementById("backupCopyButton").addEventListener("click", async () => {
-  const text = buildBackupText();
-  let copied = false;
-  try { await navigator.clipboard.writeText(text); copied = true; } catch (error) {}
-  if (!copied) {                                  // запасной способ для старых браузеров
-    const helper = document.createElement("textarea");
-    helper.value = text;
-    document.body.appendChild(helper);
-    helper.select();
-    try { copied = document.execCommand("copy"); } catch (error) {}
-    helper.remove();
-  }
-  if (copied) { markBackupDone(); alert("Копия скопирована. Вставьте её в «Заметки» или отправьте себе в мессенджер."); }
-  else alert("Не удалось скопировать. Используйте кнопку «Сохранить».");
-});
-
-/* Проверяет содержимое копии и оставляет только корректные смены */
-function extractShiftsFromBackup(parsed) {
-  const source = parsed && typeof parsed.shifts === "object" && parsed.shifts ? parsed.shifts : parsed;
-  const clean = {};
-  Object.keys(source || {}).forEach(key => {
-    const shift = source[key];
-    if (/^\d{4}-\d{2}-\d{2}$/.test(key) && shift && /^\d{2}:\d{2}$/.test(shift.start || "") && /^\d{2}:\d{2}$/.test(shift.end || "")) {
-      clean[key] = shift;
+      rows.push([
+        cellDate,
+        period ? { v: period, s: 3 } : null,
+        minutes[0] ? { v: minutes[0] / 1440, t: "n", s: 4 } : { s: 4 },
+        minutes[1] ? { v: minutes[1] / 1440, t: "n", s: 4 } : { s: 4 },
+        minutes[2] ? { v: minutes[2] / 1440, t: "n", s: 4 } : { s: 4 },
+        { v: (minutes[0] + minutes[1] + minutes[2]) / 1440, t: "n", s: 4 },
+        shift.comment ? { v: shift.comment, s: 0 } : null,
+        lunchMinutes ? { v: lunchMinutes / 1440, t: "n", s: 4 } : { v: "—", s: 3 }
+      ]);
     }
+
+    const totalMinutes = totals.h[0] + totals.h[1] + totals.h[2];
+    const money = [0, 1, 2].map(i => Math.round(totals.h[i] / 60 * TARIFF_RATES[i] * 100) / 100);
+
+    rows.push([
+      { v: "Итого часов", s: 6 }, { s: 9 },
+      { v: totals.h[0] / 1440, t: "n", s: 7 }, { v: totals.h[1] / 1440, t: "n", s: 7 },
+      { v: totals.h[2] / 1440, t: "n", s: 7 }, { v: totalMinutes / 1440, t: "n", s: 7 },
+      { s: 9 },
+      totals.lunch ? { v: totals.lunch / 1440, t: "n", s: 7 } : { s: 9 }
+    ]);
+    rows.push([
+      { v: "Заработано", s: 6 }, { s: 9 },
+      { v: money[0], t: "n", s: 8 }, { v: money[1], t: "n", s: 8 },
+      { v: money[2], t: "n", s: 8 }, { v: Math.round((money[0] + money[1] + money[2]) * 100) / 100, t: "n", s: 8 },
+      { s: 9 }, { s: 9 }
+    ]);
+
+    sheets.push({
+      name: profile.name.replace(/[\[\]:*?\/\\]/g, "").slice(0, 31) || "Лист",
+      rows: rows,
+      cols: [{ width: 10 }, { width: 12 }, { width: 12 }, { width: 12 }, { width: 12 }, { width: 8 }, { width: 50 }, { width: 14 }]
+    });
   });
-  return clean;
+
+  if (!sheets.length) return null;
+  return buildXlsx(sheets);
 }
 
-const restoreOverlay = document.getElementById("restoreOverlay");
-const restoreFileInput = document.getElementById("restoreFileInput");
-const restoreTextInput = document.getElementById("restoreTextInput");
-
-document.getElementById("backupRestoreButton").addEventListener("click", () => {
-  restoreFileInput.value = "";
-  restoreTextInput.value = "";
-  restoreOverlay.classList.add("open");
-});
-document.getElementById("restoreCancelButton").addEventListener("click", () => restoreOverlay.classList.remove("open"));
-restoreOverlay.addEventListener("click", event => { if (event.target === restoreOverlay) restoreOverlay.classList.remove("open"); });
-
-document.getElementById("restoreApplyButton").addEventListener("click", async () => {
-  try {
-    const text = restoreFileInput.files.length ? await restoreFileInput.files[0].text() : restoreTextInput.value.trim();
-    if (!text) { alert("Выберите файл копии или вставьте её текст."); return; }
-    const restored = extractShiftsFromBackup(JSON.parse(text));
-    const count = Object.keys(restored).length;
-    if (!count) { alert("В копии не найдено ни одной смены."); return; }
-    if (!confirm("В копии смен: " + count + ". Заменить текущие данные (" + Object.keys(storedShifts).length + " смен) данными из копии?")) return;
-    storedShifts = restored;
-    saveShifts();
-    restoreOverlay.classList.remove("open");
-    render();
-    alert("Данные восстановлены: " + count + " смен.");
-  } catch (error) {
-    alert("Не удалось прочитать копию: файл повреждён или это не копия табеля.");
+document.getElementById("exportButton").addEventListener("click", () => {
+  const bytes = buildMonthWorkbook(visibleYear, visibleMonth + 1);
+  if (!bytes) {
+    alert("В этом месяце нет смен — выгружать нечего.");
+    return;
   }
+  const monthName = new Date(visibleYear, visibleMonth, 1)
+    .toLocaleDateString("ru-RU", { month: "long", year: "numeric" });
+  const fileName = "Часы " + monthName.charAt(0).toUpperCase() + monthName.slice(1) + ".xlsx";
+  const blob = new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+  deliverFile(blob, fileName, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
 });
 
 /* ===================== Навигация по месяцам ===================== */
