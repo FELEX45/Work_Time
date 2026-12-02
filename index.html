@@ -204,6 +204,14 @@ details summary{font-weight:650}
 .buttons.column button{width:100%}
 .sheet-note{color:var(--muted);font-size:13px;line-height:1.5;margin:0 0 14px}
 
+/* переключатель режима ввода */
+.seg{display:flex;gap:4px;background:rgba(255,255,255,.055);border:1px solid rgba(255,255,255,.07);
+  border-radius:13px;padding:4px}
+.seg.wide{width:100%}
+.seg button{flex:1;padding:9px 10px;border-radius:10px;font-size:14px;font-weight:650;
+  color:var(--muted);background:transparent;border:0}
+.seg button.on{background:rgba(255,255,255,.11);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.35)}
+
 /* аватары */
 .avatar{position:relative;width:46px;height:46px;border-radius:50%;overflow:hidden;flex:0 0 auto;
   display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:750;color:#fff;
@@ -341,19 +349,28 @@ input,select,textarea{min-height:48px}
 <div class="overlay" id="dayOverlay">
   <div class="sheet">
     <h2 id="dayTitle"></h2>
-    <div class="row">
+    <div class="row"><div class="seg wide" id="modeSwitch">
+      <button type="button" data-mode="period" class="on">По времени</button>
+      <button type="button" data-mode="manual">По ставкам</button>
+    </div></div>
+    <div class="row" id="timeRow">
       <label>Начало<input type="time" id="startInput"></label>
       <label>Конец<input type="time" id="endInput"></label>
     </div>
-    <div class="row">
+    <div class="row" id="breakRow">
       <label class="check"><input type="checkbox" id="breakCheckbox"> Был перерыв</label>
       <select id="breakSelect" style="display:none;flex:1">
         <option value="15">15 мин</option><option value="30">30 мин</option>
         <option value="45">45 мин</option><option value="60">1 час</option>
       </select>
     </div>
+    <div class="row hide" id="manualRow">
+      <label>по 15<input id="hours1" inputmode="decimal" placeholder="9"></label>
+      <label>по 18<input id="hours2" inputmode="decimal" placeholder="2,5"></label>
+      <label>по 21<input id="hours3" inputmode="decimal" placeholder="0"></label>
+    </div>
     <div class="row"><label>Комментарий<input type="text" id="commentInput" placeholder="база, шоурум…"></label></div>
-    <div class="row"><label>Своя ставка, р/ч (необязательно)
+    <div class="row" id="customRateRow"><label>Своя ставка, р/ч (необязательно)
       <input type="text" inputmode="decimal" id="customRateInput" placeholder="пусто — авторасчет по тарифам"></label></div>
     <div class="preview" id="dayPreview"></div>
     <div class="buttons">
@@ -625,7 +642,19 @@ function tariffIndexForMinute(minuteOfDay) {
 /* ===================== Расчет смены ===================== */
 /* Возвращает { hoursByTariff:[h0,h1,h2], totalHours, earnings } или null, если данных недостаточно */
 function calculateShift(shift, date) {
-  if (!shift || !shift.start || !shift.end) return null;
+  if (!shift) return null;
+
+  /* Ручной режим: часы заданы прямо по ставкам (важно для случаев, когда
+     разбивка не выводится из периода — например «9 + 2,5 + 0»). */
+  if (shift.mode === "manual") {
+    const given = (Array.isArray(shift.hours) ? shift.hours : [0, 0, 0]).slice(0, 3);
+    const hours = [0, 1, 2].map(i => Math.max(0, Number(given[i]) || 0));
+    const earnings = hours.reduce((sum, value, i) => sum + value * TARIFF_RATES[i], 0);
+    const total = hours[0] + hours[1] + hours[2];
+    return { hoursByTariff: hours, customHours: 0, customRate: 0, totalHours: total, earnings: earnings };
+  }
+
+  if (!shift.start || !shift.end) return null;
   const startMinutes = timeToMinutes(shift.start);
   let endMinutes = timeToMinutes(shift.end);
   if (isNaN(startMinutes) || isNaN(endMinutes)) return null;
@@ -667,11 +696,16 @@ function calculateShift(shift, date) {
   return { hoursByTariff, customHours, customRate: hasCustomRate ? customRate : 0, totalHours: netMinutes / 60, earnings };
 }
 
+/* Смена может быть помечена удалённой (метка нужна, чтобы удаление не «воскресло»
+   при слиянии с Диском) */
+function isRealShift(shift) { return !!shift && !shift.deleted; }
+
 /* Все рассчитанные смены в указанном префиксе ("2026-11" или "2026") */
 function collectShifts(prefix) {
   const result = [];
   Object.keys(storedShifts).sort().forEach(key => {
     if (key.indexOf(prefix) !== 0) return;
+    if (!isRealShift(storedShifts[key])) return;
     const date = parseDateKey(key);
     const calculation = calculateShift(storedShifts[key], date);
     if (calculation) result.push({ key, date, shift: storedShifts[key], calculation });
@@ -695,8 +729,9 @@ function render() {
 
   for (let day = 1; day <= daysInMonth; day++) {
     const key = makeDateKey(visibleYear, visibleMonth, day);
-    const shift = storedShifts[key];
-    const calculation = calculateShift(shift, new Date(visibleYear, visibleMonth, day));
+    const stored = storedShifts[key];
+    const shift = isRealShift(stored) ? stored : null;
+    const calculation = shift ? calculateShift(shift, new Date(visibleYear, visibleMonth, day)) : null;
     const cell = document.createElement("button");
     const weekdayIndex = new Date(visibleYear, visibleMonth, day).getDay();
     cell.className = "cell" + (key === todayKey ? " today" : "") +
@@ -755,10 +790,40 @@ const breakSelect = document.getElementById("breakSelect");
 const commentInput = document.getElementById("commentInput");
 const customRateInput = document.getElementById("customRateInput");
 
+const hoursInputs = [1, 2, 3].map(number => document.getElementById("hours" + number));
+let dayMode = "period";
+
+function setDayMode(mode) {
+  dayMode = mode === "manual" ? "manual" : "period";
+  Array.prototype.forEach.call(document.getElementById("modeSwitch").querySelectorAll("button"), button => {
+    button.classList.toggle("on", button.getAttribute("data-mode") === dayMode);
+  });
+  document.getElementById("breakRow").classList.toggle("hide", dayMode !== "period");
+  document.getElementById("manualRow").classList.toggle("hide", dayMode !== "manual");
+  document.getElementById("customRateRow").classList.toggle("hide", dayMode !== "period");
+  updatePreview();
+}
+
+/* «9», «2,5», «9:30» — всё понимаем */
+function parseHours(text) {
+  const value = String(text == null ? "" : text).trim().replace(",", ".");
+  if (!value) return 0;
+  if (value.indexOf(":") >= 0) {
+    const parts = value.split(":");
+    return (Number(parts[0]) || 0) + (Number(parts[1]) || 0) / 60;
+  }
+  const number = Number(value);
+  return isFinite(number) && number > 0 ? number : 0;
+}
+function formatHoursInput(hours) {
+  return String(Math.round(hours * 100) / 100).replace(".", ",");
+}
+
 function openDayEditor(key) {
   selectedDateKey = key;
   const date = parseDateKey(key);
-  const shift = storedShifts[key] || {};
+  const stored = storedShifts[key];
+  const shift = isRealShift(stored) ? stored : {};
   document.getElementById("dayTitle").textContent =
     date.toLocaleDateString("ru-RU", { weekday: "long", day: "numeric", month: "long" });
   startInput.value = shift.start || "";
@@ -768,23 +833,40 @@ function openDayEditor(key) {
   breakSelect.style.display = breakCheckbox.checked ? "block" : "none";
   commentInput.value = shift.comment || "";
   customRateInput.value = shift.customRate || "";
-  document.getElementById("deleteButton").style.display = storedShifts[key] ? "block" : "none";
-  updatePreview();
+  const hours = Array.isArray(shift.hours) ? shift.hours : [0, 0, 0];
+  hoursInputs.forEach((input, index) => {
+    input.value = hours[index] ? formatHoursInput(hours[index]) : "";
+  });
+  document.getElementById("deleteButton").style.display = isRealShift(stored) ? "block" : "none";
+  setDayMode(shift.mode === "manual" ? "manual" : "period");
   dayOverlay.classList.add("open");
 }
 
 function readShiftFromForm() {
-  return {
-    start: startInput.value, end: endInput.value,
-    breakOn: breakCheckbox.checked, breakMinutes: breakSelect.value,
+  const base = {
+    start: startInput.value,
+    end: endInput.value,
     comment: commentInput.value.trim(),
-    color: "", customRate: customRateInput.value.trim()
+    color: ""
   };
+  if (dayMode === "manual") {
+    base.mode = "manual";
+    base.hours = hoursInputs.map(input => parseHours(input.value));
+    base.breakOn = false;
+    base.breakMinutes = "0";
+    base.customRate = "";
+    return base;
+  }
+  base.mode = "period";
+  base.breakOn = breakCheckbox.checked;
+  base.breakMinutes = breakSelect.value;
+  base.customRate = customRateInput.value.trim();
+  return base;
 }
 
 function updatePreview() {
   const preview = document.getElementById("dayPreview");
-  const calculation = calculateShift(readShiftFromForm(), parseDateKey(selectedDateKey));
+  const calculation = calculateShift(readShiftFromForm(), parseDateKey(selectedDateKey || "2000-01-01"));
   if (!calculation) { preview.innerHTML = ""; return; }
   const rowStyle = "display:flex;justify-content:space-between;color:var(--text);font-weight:400;font-size:15px;padding:3px 0";
   const lines = calculation.customHours > 0
@@ -799,19 +881,30 @@ function updatePreview() {
     formatMoney(calculation.earnings) + " р</div>";
 }
 
-[startInput, endInput, breakCheckbox, breakSelect, customRateInput].forEach(element =>
+Array.prototype.forEach.call(document.getElementById("modeSwitch").querySelectorAll("button"), button => {
+  button.addEventListener("click", () => setDayMode(button.getAttribute("data-mode")));
+});
+[startInput, endInput, breakCheckbox, breakSelect, customRateInput].concat(hoursInputs).forEach(element =>
   element.addEventListener("input", () => {
     breakSelect.style.display = breakCheckbox.checked ? "block" : "none";
     updatePreview();
   }));
 
 document.getElementById("saveButton").addEventListener("click", () => {
-  if (!startInput.value || !endInput.value) { alert("Укажите время начала и конца смены."); return; }
-  storedShifts[selectedDateKey] = readShiftFromForm();
+  const shift = readShiftFromForm();
+  if (shift.mode === "manual") {
+    if (!shift.hours.some(hours => hours > 0)) { alert("Укажите часы хотя бы по одной ставке."); return; }
+  } else if (!shift.start || !shift.end) {
+    alert("Укажите время начала и конца смены.");
+    return;
+  }
+  shift.savedAt = Date.now();
+  storedShifts[selectedDateKey] = shift;
   saveShifts(); dayOverlay.classList.remove("open"); render();
 });
 document.getElementById("deleteButton").addEventListener("click", () => {
-  delete storedShifts[selectedDateKey];
+  /* Не удаляем запись, а ставим метку — иначе удаление вернётся с Диска */
+  storedShifts[selectedDateKey] = { deleted: true, savedAt: Date.now() };
   saveShifts(); dayOverlay.classList.remove("open"); render();
 });
 document.getElementById("cancelButton").addEventListener("click", () => dayOverlay.classList.remove("open"));
@@ -823,7 +916,7 @@ document.getElementById("reportButton").addEventListener("click", () => {
   document.getElementById("reportTitle").textContent = "Отчет: " + document.getElementById("monthTitle").textContent;
   document.getElementById("reportBody").innerHTML = items.length ? items.map(item =>
     '<div class="report-row"><div>' + pad(item.date.getDate()) + "." + pad(item.date.getMonth() + 1) +
-    " · " + item.shift.start + "–" + item.shift.end +
+    " · " + (item.shift.start && item.shift.end ? item.shift.start + "–" + item.shift.end : "по ставкам") +
     "<small>" + escapeHtml(item.shift.comment || "") + "</small></div><div style='text-align:right'>" +
     formatHoursMinutes(item.calculation.totalHours) + '<small style="color:var(--green)">' +
     formatMoney(item.calculation.earnings) + "</small></div></div>").join("")
@@ -1135,7 +1228,7 @@ function buildMonthWorkbook(year, month) {
     const totals = { h: [0, 0, 0], lunch: 0 };
     for (let day = 1; day <= days; day++) {
       const key = prefix + "-" + pad(day);
-      const shift = data[key];
+      const shift = isRealShift(data[key]) ? data[key] : null;
       const date = new Date(year, month - 1, day);
       const cellDate = { v: excelDate(year, month, day), t: "n", s: 2 };
       if (!shift) {
@@ -1433,7 +1526,7 @@ function renderProfileSheet() {
   if (!profile) return;
   paintAvatar(document.getElementById("profileAvatarBig"), profile);
   document.getElementById("profileNameBig").textContent = profile.name;
-  const count = Object.keys(storedShifts).length;
+  const count = Object.keys(storedShifts).filter(key => isRealShift(storedShifts[key])).length;
   document.getElementById("profileInfo").textContent = count ? "смен в базе: " + count : "смен пока нет";
   document.getElementById("removePhotoButton").style.display = getAvatar(profile.id) ? "" : "none";
 }
@@ -1543,6 +1636,50 @@ function collectAllProfiles() {
   });
   return result;
 }
+/* Слияние по каждой смене: побеждает та, у которой savedAt новее */
+function mergeShiftMaps(local, remote) {
+  const result = {};
+  Object.keys(local || {}).forEach(key => { result[key] = local[key]; });
+  Object.keys(remote || {}).forEach(key => {
+    const mine = result[key];
+    const theirs = remote[key];
+    if (!mine) { result[key] = theirs; return; }
+    const mineTime = Number(mine.savedAt) || 0;
+    const theirsTime = Number(theirs.savedAt) || 0;
+    if (theirsTime > mineTime) result[key] = theirs;
+  });
+  return result;
+}
+
+const TOMBSTONE_TTL_MS = 120 * 24 * 60 * 60 * 1000;   // метки удаления живут 120 дней
+
+function mergeProfiles(local, remote) {
+  const result = {};
+  const ids = {};
+  Object.keys(local || {}).forEach(id => { ids[id] = true; });
+  Object.keys(remote || {}).forEach(id => { ids[id] = true; });
+  Object.keys(ids).forEach(id => {
+    const merged = mergeShiftMaps((local || {})[id] || {}, (remote || {})[id] || {});
+    const now = Date.now();
+    Object.keys(merged).forEach(key => {
+      const shift = merged[key];
+      if (shift && shift.deleted && now - (Number(shift.savedAt) || 0) > TOMBSTONE_TTL_MS) delete merged[key];
+    });
+    if (Object.keys(merged).length) result[id] = merged;
+  });
+  return result;
+}
+
+/* Стабильная строка для сравнения «изменилось ли что-то» */
+function canonicalJson(value) {
+  if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
+  if (value && typeof value === "object") {
+    return "{" + Object.keys(value).sort().map(key =>
+      JSON.stringify(key) + ":" + canonicalJson(value[key])).join(",") + "}";
+  }
+  return JSON.stringify(value === undefined ? null : value);
+}
+
 function applyAllProfiles(all) {
   if (!all || typeof all !== "object") return;
   PROFILES.forEach(profile => {
@@ -1605,17 +1742,23 @@ function syncNow() {
 
   return syncRead()
     .then(remote => {
-      const remoteStamp = remote && remote.updatedAt ? Date.parse(remote.updatedAt) : 0;
-      if (remote && remote.payload && remoteStamp > localStamp()) {
-        applyAllProfiles(remote.payload.profiles);
-        try { localStorage.setItem(STAMP_KEY, String(remoteStamp)); } catch (error) {}
+      const remoteProfiles = (remote && remote.payload && remote.payload.profiles) || {};
+      const localProfiles = collectAllProfiles();
+      /* сливаем по каждой смене, а не «чей файл свежее» — так правки двух
+         телефонов не затирают друг друга */
+      const merged = mergeProfiles(localProfiles, remoteProfiles);
+      const mergedJson = canonicalJson(merged);
+
+      if (mergedJson !== canonicalJson(localProfiles)) {
+        applyAllProfiles(merged);
         if (currentProfile) storedShifts = loadShiftsFor(currentProfile);
         render();
       }
-      const payload = {
-        app: "tabel", version: 4, updatedAt: new Date().toISOString(),
-        profiles: collectAllProfiles()
-      };
+      if (mergedJson === canonicalJson(remoteProfiles)) {
+        lastSyncAt = Date.now();          // на Диске уже всё есть — лишний раз не пишем
+        return;
+      }
+      const payload = { app: "tabel", version: 5, updatedAt: new Date().toISOString(), profiles: merged };
       return syncWrite(payload).then(ok => { if (!ok) throw new Error("хранилище не приняло данные"); });
     })
     .then(() => { lastSyncAt = Date.now(); })
