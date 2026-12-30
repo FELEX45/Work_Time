@@ -962,8 +962,8 @@ function deliverFile(blob, fileName, mimeType, onSuccess) {
 
 /* ===================== Экспорт книги Excel ===================== */
 /*
-  Книга как «Часы Ноябрь»: лист на человека, столбцы по ставкам, итоги и заработок.
-  Значения (без формул). Собирается прямо в браузере, без сервера.
+  Книга как «Часы Ноябрь»: лист текущего профиля, столбцы по ставкам,
+  итоги и заработок. Значения (без формул). Собирается прямо в браузере, без сервера.
 */
 //===XLSX-START===
 const CRC_TABLE = (function () {
@@ -1206,13 +1206,14 @@ function excelDate(year, month, day) {
 }
 //===XLSX-END===
 
-/* Собирает книгу по всем профилям за выбранный месяц */
+/* Собирает книгу только по текущему профилю за выбранный месяц.
+   Чужие смены в экспорт не попадают, даже если они лежат в памяти браузера. */
 function buildMonthWorkbook(year, month) {
   const days = new Date(year, month, 0).getDate();
   const prefix = year + "-" + pad(month);
   const sheets = [];
 
-  PROFILES.forEach(profile => {
+  PROFILES.filter(item => item.id === currentProfile).forEach(profile => {
     const data = loadShiftsFor(profile.id);
     const keys = Object.keys(data).filter(key => key.indexOf(prefix) === 0);
     if (!keys.length) return;
