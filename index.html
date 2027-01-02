@@ -1218,71 +1218,122 @@ function buildMonthWorkbook(year, month) {
     const keys = Object.keys(data).filter(key => key.indexOf(prefix) === 0);
     if (!keys.length) return;
 
-    const rows = [];
-    rows.push([
-      { v: "Дата", s: 1 }, { v: "Рабочие Часы", s: 1 },
-      { v: "08.00-17.00 (15 )", s: 1 }, { v: "17.00-23.00 (18)", s: 1 },
-      { v: "23.00-07.00 (21)", s: 1 }, { v: "Итого", s: 1 },
-      { v: "Место проведения", s: 1 }, { v: "Прочее (Обед)", s: 1 }
-    ]);
-
-    const totals = { h: [0, 0, 0], lunch: 0 };
+    /* Сначала считаем весь месяц: так видно, нужен ли отдельный столбец
+       «Своя ставка» для цен, которых нет среди стандартных 15 / 18 / 21. */
+    const monthDays = [];
+    let needsCustomColumn = false;
     for (let day = 1; day <= days; day++) {
       const key = prefix + "-" + pad(day);
       const shift = isRealShift(data[key]) ? data[key] : null;
       const date = new Date(year, month - 1, day);
+      const calc = shift ? calculateShift(shift, date) : null;
+      const customMinutes = calc ? Math.round(calc.customHours * 60) : 0;
+      const standardCustom = customMinutes > 0 && TARIFF_RATES.indexOf(calc.customRate) >= 0;
+      if (customMinutes > 0 && !standardCustom) needsCustomColumn = true;
+      monthDays.push({ day, shift, date, calc, customMinutes, standardCustom });
+    }
+
+    const rows = [];
+    const header = [
+      { v: "Дата", s: 1 }, { v: "Рабочие Часы", s: 1 },
+      { v: "08.00-17.00 (15 )", s: 1 }, { v: "17.00-23.00 (18)", s: 1 },
+      { v: "23.00-07.00 (21)", s: 1 }, { v: "Итого", s: 1 },
+      { v: "Место проведения", s: 1 }, { v: "Прочее (Обед)", s: 1 }
+    ];
+    if (needsCustomColumn) header.push({ v: "Своя ставка", s: 1 });
+    rows.push(header);
+
+    const totals = { h: [0, 0, 0], lunch: 0, customOnly: 0, customOnlyIncome: 0 };
+    monthDays.forEach(item => {
+      const day = item.day;
+      const shift = item.shift;
+      const date = item.date;
+      const calc = item.calc;
       const cellDate = { v: excelDate(year, month, day), t: "n", s: 2 };
       if (!shift) {
-        rows.push([cellDate, null, null, null, null, null, null, { v: "—", s: 3 }]);
-        continue;
+        const row = [cellDate, null, null, null, null, null, null, { v: "—", s: 3 }];
+        if (needsCustomColumn) row.push({ s: 4 });
+        rows.push(row);
+        return;
       }
-      const calc = calculateShift(shift, date);
-      if (!calc) { rows.push([cellDate]); continue; }
+      if (!calc) {
+        const row = [cellDate];
+        if (needsCustomColumn) row.push({ s: 4 });
+        rows.push(row);
+        return;
+      }
 
       const minutes = calc.hoursByTariff.map(hours => Math.round(hours * 60));
+      let extraMinutes = 0;
+      if (item.customMinutes > 0) {
+        if (item.standardCustom) {
+          /* Цена совпала со стандартной — кладём часы в её колонку */
+          minutes[TARIFF_RATES.indexOf(calc.customRate)] += item.customMinutes;
+        } else {
+          extraMinutes = item.customMinutes;
+        }
+      }
       totals.h[0] += minutes[0];
       totals.h[1] += minutes[1];
       totals.h[2] += minutes[2];
       const lunchMinutes = shift.breakOn ? Number(shift.breakMinutes) || 0 : 0;
       totals.lunch += lunchMinutes;
+      totals.customOnly += extraMinutes;
+      totals.customOnlyIncome += extraMinutes / 60 * calc.customRate;
 
       const period = (!isWeekend(date) && shift.start && shift.end)
         ? shift.start.replace(":", ".") + "-" + shift.end.replace(":", ".")
         : null;
 
-      rows.push([
+      const row = [
         cellDate,
         period ? { v: period, s: 3 } : null,
         minutes[0] ? { v: minutes[0] / 1440, t: "n", s: 4 } : { s: 4 },
         minutes[1] ? { v: minutes[1] / 1440, t: "n", s: 4 } : { s: 4 },
         minutes[2] ? { v: minutes[2] / 1440, t: "n", s: 4 } : { s: 4 },
-        { v: (minutes[0] + minutes[1] + minutes[2]) / 1440, t: "n", s: 4 },
+        { v: (minutes[0] + minutes[1] + minutes[2] + extraMinutes) / 1440, t: "n", s: 4 },
         shift.comment ? { v: shift.comment, s: 0 } : null,
         lunchMinutes ? { v: lunchMinutes / 1440, t: "n", s: 4 } : { v: "—", s: 3 }
-      ]);
-    }
+      ];
+      if (needsCustomColumn) {
+        row.push(extraMinutes ? { v: extraMinutes / 1440, t: "n", s: 4 } : { s: 4 });
+      }
+      rows.push(row);
+    });
 
-    const totalMinutes = totals.h[0] + totals.h[1] + totals.h[2];
+    const totalMinutes = totals.h[0] + totals.h[1] + totals.h[2] + totals.customOnly;
     const money = [0, 1, 2].map(i => Math.round(totals.h[i] / 60 * TARIFF_RATES[i] * 100) / 100);
+    const extraMoney = Math.round(totals.customOnlyIncome * 100) / 100;
+    const totalMoney = Math.round((money[0] + money[1] + money[2] + extraMoney) * 100) / 100;
 
-    rows.push([
+    const totalRow = [
       { v: "Итого часов", s: 6 }, { s: 9 },
       { v: totals.h[0] / 1440, t: "n", s: 7 }, { v: totals.h[1] / 1440, t: "n", s: 7 },
       { v: totals.h[2] / 1440, t: "n", s: 7 }, { v: totalMinutes / 1440, t: "n", s: 7 },
       { s: 9 },
       totals.lunch ? { v: totals.lunch / 1440, t: "n", s: 7 } : { s: 9 }
-    ]);
-    rows.push([
+    ];
+    if (needsCustomColumn) {
+      totalRow.push(totals.customOnly ? { v: totals.customOnly / 1440, t: "n", s: 7 } : { s: 9 });
+    }
+    rows.push(totalRow);
+
+    const moneyRow = [
       { v: "Заработано", s: 6 }, { s: 9 },
       { v: money[0], t: "n", s: 8 }, { v: money[1], t: "n", s: 8 },
-      { v: money[2], t: "n", s: 8 }, { v: Math.round((money[0] + money[1] + money[2]) * 100) / 100, t: "n", s: 8 },
+      { v: money[2], t: "n", s: 8 }, { v: totalMoney, t: "n", s: 8 },
       { s: 9 }, { s: 9 }
-    ]);
+    ];
+    if (needsCustomColumn) {
+      moneyRow.push(extraMoney ? { v: extraMoney, t: "n", s: 8 } : { s: 9 });
+    }
+    rows.push(moneyRow);
 
     sheets.push({
       name: profile.name.replace(/[\[\]:*?\/\\]/g, "").slice(0, 31) || "Лист",
       rows: rows,
       cols: [{ width: 10 }, { width: 12 }, { width: 12 }, { width: 12 }, { width: 12 }, { width: 8 }, { width: 50 }, { width: 14 }]
+        .concat(needsCustomColumn ? [{ width: 12 }] : [])
     });
   });
 

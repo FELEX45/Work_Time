@@ -1,7 +1,7 @@
 // Service worker: кэширует приложение, чтобы оно открывалось без интернета
 // ВАЖНО: при каждом обновлении index.html меняйте CACHE_NAME (v2, v3, ...),
 // иначе телефоны будут показывать старую версию из кэша.
-const CACHE_NAME = "timesheet-v3";
+const CACHE_NAME = "timesheet-v4";
 const FILES_TO_CACHE = ["./", "./index.html"];
 
 self.addEventListener("install", event => {
